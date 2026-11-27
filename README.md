@@ -9,11 +9,15 @@ App de bureau Windows : colle un lien YouTube, choisis un extrait sur la forme d
 
 Rien d'autre à installer : yt-dlp et ffmpeg sont inclus. yt-dlp se met à jour tout seul à chaque lancement (s'il y a internet), pour suivre les changements de YouTube.
 
+### Mises à jour de Cassette
+
+Au lancement, Cassette regarde s'il existe une version plus récente sur les [releases GitHub](https://github.com/Chaedd/Cassette/releases). Si oui, une fenêtre propose **Télécharger**, puis **Redémarrer et installer**. Le bouton de version (en haut à droite) lance une recherche manuelle. La version 0.1.0 n'a pas cette fonction : il faut installer la suivante à la main une fois.
+
 ## Utilisation
 
 1. Colle un lien et clique sur **Importer**. La vidéo est téléchargée dans un dossier temporaire (1080p max).
-2. Glisse les poignées orange sur la forme d'onde, ou tape les temps dans **Début** / **Fin** (`1:23.4`).
-3. Choisis le format, puis **Exporter l'extrait**.
+2. Glisse les bords du cadre sur la forme d'onde, ou tape les temps dans **Début** / **Fin** (`1:23.4`).
+3. Choisis le format, puis **Exporter**.
 
 | Raccourci | Action |
 |---|---|
@@ -34,9 +38,16 @@ npm start       # lance l'app
 npm run dist    # crée l'installeur dans dist/
 ```
 
+### Publier une version
+
+1. Augmente `version` dans `package.json` (ex. `0.2.0`) et commit sur `main`.
+2. Lance `npm run release`, ou `npm run release -- notes.md` pour fournir tes notes. Le script construit l'installeur et crée la release `v0.2.0` avec `gh`, en y joignant `latest.yml` et le `.blockmap`. Ces deux fichiers sont indispensables à la mise à jour intégrée.
+
+Pour tester la mise à jour sans publier, définis `CASSETTE_UPDATE_URL` sur un serveur qui sert un dossier `dist/` d'une version plus récente.
+
 Sans `bin/`, l'app utilise yt-dlp et ffmpeg du `PATH`. `CASSETTE_YTDLP` / `CASSETTE_FFMPEG` forcent d'autres binaires. `npm run icon` régénère `build/icon.png` à partir de `build/icon.svg`.
 
-- `src/main.js` : processus principal, fenêtre, IPC, binaires embarqués, mise à jour de yt-dlp
+- `src/main.js` : processus principal, fenêtre, IPC, binaires embarqués, mises à jour (yt-dlp et app)
 - `src/media.js` : yt-dlp (infos, téléchargement) et ffmpeg (forme d'onde, export)
 - `src/preload.js` : pont sécurisé vers l'interface
 - `src/renderer/` : interface (HTML/CSS/JS sans framework)

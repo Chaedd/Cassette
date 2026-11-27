@@ -19,7 +19,7 @@ function createWindow() {
     height: 880,
     minWidth: 760,
     minHeight: 600,
-    backgroundColor: '#14110e',
+    backgroundColor: '#ebe1d4',
     autoHideMenuBar: true,
     title: 'Cassette',
     webPreferences: {
@@ -136,6 +136,49 @@ handle('clip:export', async ({ start, end, format, duration }) => {
   return { path: res.filePath };
 });
 
+/* ---------- Mises à jour de l'app (releases GitHub via electron-updater) ---------- */
+
+let updater = null;
+
+function setupUpdater() {
+  const feed = process.env.CASSETTE_UPDATE_URL; // serveur local pour tester
+  if (!app.isPackaged && !feed) return;
+  ({ autoUpdater: updater } = require('electron-updater'));
+  updater.autoDownload = false;
+  updater.autoInstallOnAppQuit = true;
+  if (feed) {
+    updater.setFeedURL({ provider: 'generic', url: feed });
+    updater.forceDevUpdateConfig = true;
+  }
+  const sendU = (state, extra = {}) => win?.webContents.send('update', { state, ...extra });
+  updater.on('update-available', (i) => sendU('available', { version: i.version }));
+  updater.on('update-not-available', () => sendU('none', { version: app.getVersion() }));
+  updater.on('download-progress', (p) => sendU('downloading', { percent: p.percent / 100 }));
+  updater.on('update-downloaded', (i) => sendU('ready', { version: i.version }));
+  updater.on('error', (e) => sendU('error', { error: (e?.message || String(e)).split('\n')[0] }));
+}
+
+handle('app:version', () => ({ version: app.getVersion() }));
+
+handle('update:check', async () => {
+  if (!updater) return { disabled: true };
+  await updater.checkForUpdates();
+  return {};
+});
+
+handle('update:download', async () => {
+  if (!updater) return { disabled: true };
+  await updater.downloadUpdate();
+  return {};
+});
+
+handle('update:install', () => {
+  if (!updater) return { disabled: true };
+  job?.abort();
+  setImmediate(() => updater.quitAndInstall(true, true)); // installation silencieuse puis relance
+  return {};
+});
+
 handle('file:reveal', (p) => {
   if (exported.has(p)) shell.showItemInFolder(p);
   return {};
@@ -170,6 +213,7 @@ function setupBinaries() {
 app.whenReady().then(() => {
   fs.rmSync(workRoot, { recursive: true, force: true });
   const canUpdate = setupBinaries();
+  setupUpdater();
   createWindow();
   if (canUpdate && !process.env.CASSETTE_NO_UPDATE) media.updateYtdlp().then((msg) => console.log('[yt-dlp]', msg));
 });

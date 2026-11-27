@@ -60,9 +60,11 @@ function showStatus(stage, percent, part) {
 function hideStatus() { els.status.hidden = true; }
 
 function showError(msg) {
-  els.error.textContent = msg;
+  $('errorText').textContent = msg;
   els.error.hidden = false;
 }
+
+$('errorClose').addEventListener('click', () => hideError());
 
 function hideError() { els.error.hidden = true; }
 
@@ -208,7 +210,7 @@ video.addEventListener('seeked', () => { if (video.paused) tick(); });
 /* ---------- Forme d'onde ---------- */
 
 const ctx = els.wave.getContext('2d');
-const COLORS = { on: '#ff6b35', off: '#4a4037', shade: 'rgba(255,107,53,0.08)', handle: '#ff6b35', head: '#f1e8da' };
+const COLORS = { on: '#e5683c', off: '#d6c7b8', shade: 'rgba(159,216,168,0.45)', ink: '#5b2a3c', paper: '#fffaf2', head: '#3d7fb0' };
 
 function resizeWave() {
   const dpr = window.devicePixelRatio || 1;
@@ -253,17 +255,25 @@ function draw() {
     ctx.fillRect(0, mid - dpr / 2, W, dpr);
   }
 
-  // Poignées
-  ctx.fillStyle = COLORS.handle;
-  for (const x of [sx, ex]) {
-    ctx.fillRect(x - dpr, 0, 2 * dpr, H);
-    ctx.fillRect(x - 5 * dpr, 0, 10 * dpr, 12 * dpr);
-  }
-
   // Tête de lecture
   const px = timeToX(video.currentTime || 0);
   ctx.fillStyle = COLORS.head;
-  ctx.fillRect(px - dpr / 2, 0, dpr, H);
+  ctx.fillRect(px - dpr, 0, 2 * dpr, H);
+
+  // Cadre de sélection avec poignées carrées aux coins
+  const c = 9 * dpr;
+  const fx = Math.max(c / 2, sx);
+  const gx = Math.min(W - c / 2, ex);
+  ctx.strokeStyle = COLORS.ink;
+  ctx.lineWidth = 2 * dpr;
+  ctx.strokeRect(fx, c / 2, gx - fx, H - c);
+  for (const x of [fx, gx]) {
+    for (const y of [c / 2, H / 2, H - c / 2]) {
+      ctx.fillStyle = COLORS.paper;
+      ctx.fillRect(x - c / 2, y - c / 2, c, c);
+      ctx.strokeRect(x - c / 2, y - c / 2, c, c);
+    }
+  }
 }
 
 function hitTest(clientX) {
@@ -345,6 +355,77 @@ els.exportBtn.addEventListener('click', async () => {
 });
 
 els.revealBtn.addEventListener('click', () => state.lastExport && api.reveal(state.lastExport));
+
+/* ---------- Mises à jour de l'app ---------- */
+
+const upd = {
+  win: $('update'), text: $('updateText'), action: $('updateAction'), later: $('updateLater'),
+  barWrap: $('updateBarWrap'), bar: $('updateBar'), versionBtn: $('versionBtn'),
+  manual: false, hideTimer: 0,
+  next: undefined, // 'download' | 'install' | null (téléchargement en cours)
+};
+
+function showUpdate(text, { action = null, later = false, percent = null, autoHide = false } = {}) {
+  clearTimeout(upd.hideTimer);
+  upd.win.hidden = false;
+  upd.text.textContent = text;
+  upd.action.hidden = !action;
+  if (action) upd.action.textContent = action;
+  upd.later.hidden = !later;
+  upd.barWrap.hidden = percent == null;
+  if (percent != null) upd.bar.style.width = `${percent * 100}%`;
+  if (autoHide) upd.hideTimer = setTimeout(() => (upd.win.hidden = true), 5000);
+}
+
+api.onUpdate(({ state, version, percent, error }) => {
+  switch (state) {
+    case 'available':
+      upd.next = 'download';
+      showUpdate(`Cassette ${version} est disponible.`, { action: 'Télécharger', later: true });
+      break;
+    case 'downloading':
+      upd.next = null;
+      showUpdate(`Téléchargement de la mise à jour… ${Math.round(percent * 100)} %`, { percent });
+      break;
+    case 'ready':
+      upd.next = 'install';
+      showUpdate(`Cassette ${version} est prête.`, { action: 'Redémarrer et installer', later: true });
+      break;
+    case 'none':
+      if (upd.manual) showUpdate(`Cassette est à jour (v${version}).`, { autoHide: true });
+      break;
+    case 'error':
+      // Une vérification automatique qui échoue (hors ligne…) reste silencieuse
+      if (upd.manual || upd.next === null) showUpdate(`Mise à jour impossible : ${error}`, { autoHide: true });
+      break;
+  }
+  if (state !== 'available') upd.manual = upd.manual && state === 'downloading';
+});
+
+upd.action.addEventListener('click', () => {
+  if (upd.next === 'download') {
+    upd.next = null;
+    showUpdate('Téléchargement de la mise à jour… 0 %', { percent: 0 });
+    api.downloadUpdate();
+  } else if (upd.next === 'install') {
+    if (state.busy && !confirm('Une tâche est en cours. Redémarrer quand même ?')) return;
+    api.installUpdate();
+  }
+});
+
+upd.later.addEventListener('click', () => (upd.win.hidden = true));
+
+upd.versionBtn.addEventListener('click', async () => {
+  upd.manual = true;
+  upd.next = undefined;
+  showUpdate('Recherche de mises à jour…');
+  const r = await api.checkUpdate();
+  if (r.disabled) showUpdate('Les mises à jour ne fonctionnent que dans l\'app installée.', { autoHide: true });
+  else if (!r.ok) showUpdate(`Mise à jour impossible : ${r.error.split('\n')[0]}`, { autoHide: true });
+});
+
+api.version().then((r) => r.ok && (upd.versionBtn.textContent = `v${r.version}`));
+setTimeout(() => api.checkUpdate(), 3000); // vérification silencieuse au démarrage
 
 /* ---------- Démarrage ---------- */
 

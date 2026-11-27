@@ -10,7 +10,8 @@
     "start": "electron .",
     "bin": "node scripts/prepare-bin.js",
     "icon": "electron scripts/make-icon.js",
-    "dist": "node scripts/prepare-bin.js && electron-builder --win nsis"
+    "dist": "node scripts/prepare-bin.js && electron-builder --win nsis --publish never",
+    "release": "node scripts/release.js"
   },
   "license": "MIT",
   "devDependencies": {
@@ -21,6 +22,11 @@
     "appId": "com.chaedd.cassette",
     "productName": "Cassette",
     "compression": "maximum",
+    "publish": {
+      "provider": "github",
+      "owner": "Chaedd",
+      "repo": "Cassette"
+    },
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -33,7 +39,11 @@
       {
         "from": "bin",
         "to": "bin",
-        "filter": ["yt-dlp.exe", "ffmpeg.exe", "FFMPEG-LICENSE.txt"]
+        "filter": [
+          "yt-dlp.exe",
+          "ffmpeg.exe",
+          "FFMPEG-LICENSE.txt"
+        ]
       }
     ],
     "win": {
@@ -48,5 +58,8 @@
       "runAfterFinish": true,
       "artifactName": "Cassette-Setup-${version}.${ext}"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
