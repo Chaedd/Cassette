@@ -1,0 +1,360 @@
+'use strict';
+
+const api = window.cassette;
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  form: $('importForm'), url: $('url'), importBtn: $('importBtn'),
+  status: $('status'), statusText: $('statusText'), statusBar: $('statusBar'), cancelBtn: $('cancelBtn'),
+  error: $('error'), toolsWarning: $('toolsWarning'),
+  empty: $('empty'), editor: $('editor'), video: $('video'),
+  title: $('title'), uploader: $('uploader'), totalTime: $('totalTime'),
+  wave: $('wave'), playBtn: $('playBtn'), clock: $('clock'), loop: $('loop'),
+  startInput: $('startInput'), endInput: $('endInput'), setStart: $('setStart'), setEnd: $('setEnd'),
+  selLen: $('selLen'), exportBtn: $('exportBtn'), resetBtn: $('resetBtn'),
+  exportDone: $('exportDone'), exportPath: $('exportPath'), revealBtn: $('revealBtn'),
+};
+
+const MIN_SEL = 0.1;
+const state = { duration: 0, start: 0, end: 0, peaks: [], busy: false, lastExport: null, drag: null };
+const video = els.video;
+
+/* ---------- Temps ---------- */
+
+function fmt(t, decimals = 1) {
+  const f = 10 ** decimals;
+  const total = Math.round(Math.max(0, t) * f);
+  const h = Math.floor(total / (3600 * f));
+  const m = Math.floor((total % (3600 * f)) / (60 * f));
+  const s = (total % (60 * f)) / f;
+  const ss = s.toFixed(decimals).padStart(decimals ? 3 + decimals : 2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+function parseTime(str) {
+  const parts = String(str).trim().replace(',', '.').split(':');
+  if (!parts.length || parts.length > 3 || parts.some((p) => !/^\d+(\.\d*)?$/.test(p))) return NaN;
+  return parts.reduce((acc, p) => acc * 60 + parseFloat(p), 0);
+}
+
+/* ---------- Statut / erreurs ---------- */
+
+const STAGES = {
+  info: 'Récupération des infos…',
+  download: 'Téléchargement…',
+  analyse: 'Analyse de l\'audio…',
+  export: 'Export…',
+};
+
+function showStatus(stage, percent, part) {
+  els.status.hidden = false;
+  let text = STAGES[stage] || stage;
+  if (stage === 'download' && part) text = `Téléchargement (piste ${part + 1})…`;
+  if (percent != null) text += ` ${Math.round(percent * 100)} %`;
+  els.statusText.textContent = text;
+  const bar = els.statusBar.parentElement;
+  bar.classList.toggle('indeterminate', percent == null);
+  els.statusBar.style.width = percent == null ? '' : `${percent * 100}%`;
+}
+
+function hideStatus() { els.status.hidden = true; }
+
+function showError(msg) {
+  els.error.textContent = msg;
+  els.error.hidden = false;
+}
+
+function hideError() { els.error.hidden = true; }
+
+function setBusy(b) {
+  state.busy = b;
+  els.importBtn.disabled = b;
+  els.exportBtn.disabled = b;
+}
+
+api.onProgress(({ stage, percent, part }) => {
+  if (state.busy) showStatus(stage, percent, part);
+});
+
+els.cancelBtn.addEventListener('click', () => api.cancel());
+
+/* ---------- Import ---------- */
+
+els.form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = els.url.value.trim();
+  if (!url || state.busy) return;
+
+  hideError();
+  setBusy(true);
+  showStatus('info', null);
+  const r = await api.load(url);
+  hideStatus();
+  setBusy(false);
+
+  if (!r.ok) {
+    if (!r.canceled) showError(r.error);
+    return;
+  }
+  openEditor(r);
+});
+
+function openEditor({ info, fileUrl, peaks }) {
+  video.pause();
+  state.peaks = peaks;
+  state.duration = info.duration || 0;
+  els.title.textContent = info.title;
+  els.uploader.textContent = info.uploader;
+  els.exportDone.hidden = true;
+  if (info.thumbnail) video.poster = info.thumbnail;
+  video.src = fileUrl;
+  els.empty.hidden = true;
+  els.editor.hidden = false;
+  setSelection(0, state.duration);
+  resizeWave();
+}
+
+video.addEventListener('loadedmetadata', () => {
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    state.duration = video.duration;
+    setSelection(0, state.duration);
+  }
+});
+
+video.addEventListener('error', () => showError('Impossible de lire ce fichier dans l\'aperçu. L\'export peut quand même fonctionner.'));
+
+/* ---------- Sélection ---------- */
+
+function setSelection(start, end) {
+  const d = state.duration;
+  start = Math.min(Math.max(0, start), Math.max(0, d - MIN_SEL));
+  end = Math.max(Math.min(d, end), start + MIN_SEL);
+  state.start = start;
+  state.end = Math.min(end, d);
+  els.startInput.value = fmt(state.start);
+  els.endInput.value = fmt(state.end);
+  els.startInput.classList.remove('invalid');
+  els.endInput.classList.remove('invalid');
+  els.selLen.textContent = fmt(state.end - state.start);
+  els.totalTime.textContent = fmt(d, 0);
+  draw();
+}
+
+function bindTimeInput(input, which) {
+  const apply = () => {
+    const t = parseTime(input.value);
+    if (!Number.isFinite(t)) {
+      input.classList.add('invalid');
+      return;
+    }
+    if (which === 'start') setSelection(t, Math.max(state.end, t + MIN_SEL));
+    else setSelection(Math.min(state.start, t - MIN_SEL), t);
+  };
+  input.addEventListener('change', apply);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { apply(); input.blur(); }
+    if (e.key === 'Escape') { setSelection(state.start, state.end); input.blur(); }
+  });
+}
+bindTimeInput(els.startInput, 'start');
+bindTimeInput(els.endInput, 'end');
+
+function markStart() { setSelection(video.currentTime, Math.max(state.end, video.currentTime + MIN_SEL)); }
+function markEnd() { setSelection(Math.min(state.start, video.currentTime - MIN_SEL), video.currentTime); }
+
+els.setStart.addEventListener('click', markStart);
+els.setEnd.addEventListener('click', markEnd);
+els.resetBtn.addEventListener('click', () => setSelection(0, state.duration));
+
+/* ---------- Lecture ---------- */
+
+function togglePlay() {
+  if (!state.duration) return;
+  if (video.paused) {
+    if (video.currentTime < state.start || video.currentTime >= state.end - 0.05) video.currentTime = state.start;
+    video.play();
+  } else {
+    video.pause();
+  }
+}
+
+els.playBtn.addEventListener('click', togglePlay);
+video.addEventListener('click', togglePlay);
+
+let raf = 0;
+function tick() {
+  if (!video.paused && video.currentTime >= state.end) {
+    if (els.loop.checked) video.currentTime = state.start;
+    else {
+      video.pause();
+      video.currentTime = state.end;
+    }
+  }
+  els.clock.textContent = fmt(video.currentTime);
+  draw();
+  raf = video.paused ? 0 : requestAnimationFrame(tick);
+}
+
+video.addEventListener('play', () => {
+  els.playBtn.classList.add('playing');
+  if (!raf) raf = requestAnimationFrame(tick);
+});
+video.addEventListener('pause', () => {
+  els.playBtn.classList.remove('playing');
+  tick();
+});
+video.addEventListener('seeked', () => { if (video.paused) tick(); });
+
+/* ---------- Forme d'onde ---------- */
+
+const ctx = els.wave.getContext('2d');
+const COLORS = { on: '#ff6b35', off: '#4a4037', shade: 'rgba(255,107,53,0.08)', handle: '#ff6b35', head: '#f1e8da' };
+
+function resizeWave() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = els.wave.getBoundingClientRect();
+  els.wave.width = Math.max(1, Math.round(r.width * dpr));
+  els.wave.height = Math.max(1, Math.round(r.height * dpr));
+  draw();
+}
+window.addEventListener('resize', resizeWave);
+
+const timeToX = (t) => (state.duration ? (t / state.duration) * els.wave.width : 0);
+const xToTime = (x) => Math.min(state.duration, Math.max(0, (x / els.wave.width) * state.duration));
+
+function draw() {
+  const { width: W, height: H } = els.wave;
+  if (!W || els.editor.hidden) return;
+  const dpr = window.devicePixelRatio || 1;
+  ctx.clearRect(0, 0, W, H);
+
+  const sx = timeToX(state.start);
+  const ex = timeToX(state.end);
+  ctx.fillStyle = COLORS.shade;
+  ctx.fillRect(sx, 0, ex - sx, H);
+
+  // Barres
+  const peaks = state.peaks;
+  const bar = 2 * dpr;
+  const step = 3 * dpr;
+  const mid = H / 2;
+  if (peaks.length) {
+    for (let x = 0; x < W; x += step) {
+      const a = Math.floor((x / W) * peaks.length);
+      const b = Math.max(a + 1, Math.floor(((x + step) / W) * peaks.length));
+      let m = 0;
+      for (let i = a; i < b && i < peaks.length; i++) if (peaks[i] > m) m = peaks[i];
+      const h = Math.max(1 * dpr, m * (H - 8 * dpr));
+      ctx.fillStyle = x + bar >= sx && x <= ex ? COLORS.on : COLORS.off;
+      ctx.fillRect(x, mid - h / 2, bar, h);
+    }
+  } else {
+    ctx.fillStyle = COLORS.off;
+    ctx.fillRect(0, mid - dpr / 2, W, dpr);
+  }
+
+  // Poignées
+  ctx.fillStyle = COLORS.handle;
+  for (const x of [sx, ex]) {
+    ctx.fillRect(x - dpr, 0, 2 * dpr, H);
+    ctx.fillRect(x - 5 * dpr, 0, 10 * dpr, 12 * dpr);
+  }
+
+  // Tête de lecture
+  const px = timeToX(video.currentTime || 0);
+  ctx.fillStyle = COLORS.head;
+  ctx.fillRect(px - dpr / 2, 0, dpr, H);
+}
+
+function hitTest(clientX) {
+  const r = els.wave.getBoundingClientRect();
+  const x = ((clientX - r.left) / r.width) * els.wave.width;
+  const tol = 8 * (window.devicePixelRatio || 1);
+  const ds = Math.abs(x - timeToX(state.start));
+  const de = Math.abs(x - timeToX(state.end));
+  let target = 'seek';
+  if (ds <= tol || de <= tol) target = ds <= de ? 'start' : 'end';
+  return { x, target };
+}
+
+els.wave.addEventListener('pointerdown', (e) => {
+  if (!state.duration) return;
+  const { x, target } = hitTest(e.clientX);
+  state.drag = target;
+  els.wave.setPointerCapture(e.pointerId);
+  moveDrag(x);
+});
+
+els.wave.addEventListener('pointermove', (e) => {
+  const { x, target } = hitTest(e.clientX);
+  if (state.drag) moveDrag(x);
+  else els.wave.style.cursor = target === 'seek' ? 'pointer' : 'ew-resize';
+});
+
+const endDrag = () => { state.drag = null; };
+els.wave.addEventListener('pointerup', endDrag);
+els.wave.addEventListener('pointercancel', endDrag);
+
+function moveDrag(x) {
+  const t = xToTime(x);
+  if (state.drag === 'start') setSelection(Math.min(t, state.end - MIN_SEL), state.end);
+  else if (state.drag === 'end') setSelection(state.start, Math.max(t, state.start + MIN_SEL));
+  else if (state.drag === 'seek') {
+    video.currentTime = t;
+    els.clock.textContent = fmt(t);
+    draw();
+  }
+}
+
+/* ---------- Clavier ---------- */
+
+document.addEventListener('keydown', (e) => {
+  if (els.editor.hidden || e.target.closest('input, textarea') || e.ctrlKey || e.altKey || e.metaKey) return;
+  const seekBy = (d) => { video.currentTime = Math.min(state.duration, Math.max(0, video.currentTime + d)); };
+  switch (e.key) {
+    case ' ': e.preventDefault(); togglePlay(); break;
+    case 'i': case 'I': markStart(); break;
+    case 'o': case 'O': markEnd(); break;
+    case 'ArrowLeft': e.preventDefault(); seekBy(e.shiftKey ? -5 : -1); break;
+    case 'ArrowRight': e.preventDefault(); seekBy(e.shiftKey ? 5 : 1); break;
+    case 'Home': video.currentTime = state.start; break;
+    case 'End': video.currentTime = state.end; break;
+    default: return;
+  }
+});
+
+/* ---------- Export ---------- */
+
+els.exportBtn.addEventListener('click', async () => {
+  if (state.busy) return;
+  const format = document.querySelector('input[name="fmt"]:checked').value;
+  video.pause();
+  hideError();
+  setBusy(true);
+  const r = await api.exportClip({ start: state.start, end: state.end, format, duration: state.duration });
+  hideStatus();
+  setBusy(false);
+  if (!r.ok) {
+    if (!r.canceled) showError(r.error);
+    return;
+  }
+  if (r.canceled) return;
+  state.lastExport = r.path;
+  els.exportPath.textContent = r.path;
+  els.exportDone.hidden = false;
+});
+
+els.revealBtn.addEventListener('click', () => state.lastExport && api.reveal(state.lastExport));
+
+/* ---------- Démarrage ---------- */
+
+api.checkTools().then((r) => {
+  if (!r.ok) return;
+  const missing = [];
+  if (!r.ytdlp.ok) missing.push('yt-dlp');
+  if (!r.ffmpeg.ok) missing.push('ffmpeg');
+  if (missing.length) {
+    els.toolsWarning.textContent = `Composant manquant : ${missing.join(' et ')}. Réinstalle Cassette pour le récupérer.`;
+    els.toolsWarning.hidden = false;
+  }
+});

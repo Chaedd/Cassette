@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; media-src file:">
+  <title>Cassette</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 32 22" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="10" cy="10" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <circle cx="22" cy="10" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/>
+        <path d="M7 21l2.5-4h13L25 21" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      </svg>
+      <span>Cassette</span>
+    </div>
+  </header>
+
+  <main>
+    <div id="toolsWarning" class="banner" hidden></div>
+
+    <form id="importForm" class="import">
+      <input id="url" type="text" placeholder="Colle un lien YouTube…" autocomplete="off" spellcheck="false" autofocus>
+      <button type="submit" id="importBtn" class="primary">Importer</button>
+    </form>
+
+    <div id="status" class="status" hidden>
+      <div class="status-row">
+        <span id="statusText"></span>
+        <button type="button" id="cancelBtn" class="ghost small">Annuler</button>
+      </div>
+      <div class="bar"><div id="statusBar"></div></div>
+    </div>
+
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <section id="empty" class="empty">
+      <p class="empty-title">Colle un lien, choisis le passage, exporte.</p>
+      <ol>
+        <li>Importe une vidéo YouTube.</li>
+        <li>Fais glisser les poignées sur la forme d'onde pour garder un extrait.</li>
+        <li>Exporte en MP3, WAV ou MP4.</li>
+      </ol>
+    </section>
+
+    <section id="editor" class="editor" hidden>
+      <div class="media"><video id="video" preload="auto"></video></div>
+
+      <div class="meta">
+        <h1 id="title"></h1>
+        <p id="uploader"></p>
+      </div>
+
+      <div class="wave-wrap">
+        <canvas id="wave" aria-label="Forme d'onde : glisse les poignées pour choisir l'extrait"></canvas>
+        <div class="wave-scale"><span>0:00</span><span id="totalTime"></span></div>
+      </div>
+
+      <div class="transport">
+        <button type="button" id="playBtn" class="play" title="Lire l'extrait (Espace)" aria-label="Lire">
+          <svg class="i-play" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg>
+          <svg class="i-pause" viewBox="0 0 16 16"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>
+        </button>
+        <span class="clock" id="clock">0:00.0</span>
+        <label class="toggle"><input type="checkbox" id="loop"> Boucle</label>
+
+        <div class="spacer"></div>
+
+        <div class="field">
+          <label for="startInput">Début</label>
+          <input id="startInput" class="time" spellcheck="false">
+          <button type="button" id="setStart" class="ghost small" title="Début à la position actuelle (I)">Ici</button>
+        </div>
+        <div class="field">
+          <label for="endInput">Fin</label>
+          <input id="endInput" class="time" spellcheck="false">
+          <button type="button" id="setEnd" class="ghost small" title="Fin à la position actuelle (O)">Ici</button>
+        </div>
+        <span class="sel-len" id="selLen"></span>
+      </div>
+
+      <div class="export">
+        <div class="seg" role="radiogroup" aria-label="Format">
+          <label><input type="radio" name="fmt" value="mp3" checked><span>MP3</span></label>
+          <label><input type="radio" name="fmt" value="wav"><span>WAV</span></label>
+          <label><input type="radio" name="fmt" value="mp4"><span>MP4</span></label>
+        </div>
+        <button type="button" id="resetBtn" class="ghost">Tout garder</button>
+        <div class="spacer"></div>
+        <button type="button" id="exportBtn" class="primary">Exporter l'extrait</button>
+      </div>
+
+      <div id="exportDone" class="done" hidden>
+        <span>Exporté : <strong id="exportPath"></strong></span>
+        <button type="button" id="revealBtn" class="ghost small">Afficher dans le dossier</button>
+      </div>
+
+      <p class="keys">Espace lecture · I / O début / fin · ← → ±1 s (Maj ±5 s)</p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
