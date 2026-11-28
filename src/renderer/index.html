@@ -23,11 +23,48 @@
       </svg>
       <span class="logo">CASSETTE</span>
       <span class="tag">rip · cut · save</span>
+      <div class="spacer"></div>
+      <div class="account" id="account" hidden>
+        <button type="button" id="historyBtn" class="btn small" hidden>Historique</button>
+        <span id="userPill" class="user-pill" hidden><img id="userAvatar" alt="" referrerpolicy="no-referrer"><span id="userName"></span></span>
+        <button type="button" id="loginBtn" class="btn small blue">Se connecter</button>
+      </div>
       <button type="button" id="versionBtn" class="btn small version" title="Rechercher une mise à jour">v…</button>
     </div>
   </header>
 
   <main>
+    <section id="login" class="win" hidden>
+      <div class="win-bar yellow">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="win-title">Connexion.exe</span>
+        <button type="button" class="x close-win" data-close="login" aria-label="Fermer">×</button>
+      </div>
+      <div class="win-body login-body">
+        <p id="loginText">Connecte-toi pour retrouver tes extraits sur toutes tes machines.</p>
+        <div class="login-actions">
+          <button type="button" class="btn discord" data-provider="discord">Discord</button>
+          <button type="button" class="btn" data-provider="google">Google</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="history" class="win" hidden>
+      <div class="win-bar green">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="win-title">Historique.exe</span>
+        <button type="button" class="x close-win" data-close="history" aria-label="Fermer">×</button>
+      </div>
+      <div class="win-body history-body">
+        <p id="historyEmpty" class="muted" hidden>Aucun extrait pour l'instant. Tes prochains exports apparaîtront ici, sur toutes tes machines.</p>
+        <ul id="historyList" class="history-list"></ul>
+      </div>
+      <div class="win-foot history-foot">
+        <span id="historyInfo"></span>
+        <button type="button" id="logoutBtn" class="btn small">Se déconnecter</button>
+      </div>
+    </section>
+
     <section id="update" class="win" aria-live="polite" hidden>
       <div class="win-bar blue">
         <span class="dots"><i></i><i></i><i></i></span>
@@ -62,6 +99,17 @@
           </div>
           <div class="bar"><div id="statusBar"></div></div>
         </div>
+      </div>
+    </section>
+
+    <section id="notice" class="win" role="status" hidden>
+      <div class="win-bar green">
+        <span class="win-title notice-title">Fichier.exe</span>
+        <button type="button" class="x close-win" data-close="notice" aria-label="Fermer">×</button>
+      </div>
+      <div class="win-body notice-body">
+        <span>✓ Téléchargé : <strong id="noticePath"></strong></span>
+        <button type="button" id="noticeReveal" class="btn small">Ouvrir le dossier</button>
       </div>
     </section>
 
@@ -143,7 +191,7 @@
           </div>
 
           <div id="exportDone" class="done" hidden>
-            <span>✓ Exporté : <strong id="exportPath"></strong></span>
+            <span>✓ Exporté : <strong id="exportPath"></strong><span id="exportSync" class="muted"></span></span>
             <button type="button" id="revealBtn" class="btn small">Ouvrir le dossier</button>
           </div>
         </div>

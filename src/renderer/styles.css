@@ -172,7 +172,56 @@ input::placeholder { color: var(--ink-soft); }
 .import input { flex: 1; font-size: 15px; padding: 9px 18px; }
 
 /* Version + mises à jour */
-.version { margin-left: auto; text-transform: none; }
+.version { text-transform: none; }
+
+/* Compte */
+.account { display: flex; align-items: center; gap: 8px; }
+.user-pill {
+  display: flex; align-items: center; gap: 6px;
+  border: var(--line); border-radius: 999px;
+  background: #fffaf2;
+  padding: 2px 10px 2px 2px;
+  font-size: 12px; font-weight: 600;
+  max-width: 180px;
+}
+.user-pill img { width: 22px; height: 22px; border-radius: 50%; border: var(--line); object-fit: cover; background: var(--yellow); }
+.user-pill img[src=""] { display: none; }
+.user-pill:has(img[src=""]) { padding: 3px 10px; }
+.user-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.win-bar .x.close-win { margin-left: 10px; }
+.muted { color: var(--ink-soft); }
+
+.login-body p { margin: 0 0 14px; }
+.login-actions { display: flex; gap: 12px; }
+.btn.discord { background: #a5b4fc; }
+.btn.discord:not(:disabled):hover { background: #b6c2fd; }
+
+/* Historique */
+.history-body { max-height: 300px; overflow-y: auto; padding-top: 10px; padding-bottom: 10px; }
+.history-body .muted { margin: 4px 0; }
+.history-list { list-style: none; margin: 0; padding: 0; }
+.clip {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0;
+  border-bottom: 2px dashed rgba(91, 42, 60, .25);
+}
+.clip:last-child { border-bottom: 0; }
+.clip-main { flex: 1; min-width: 0; }
+.clip-title { display: block; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clip-meta { font-size: 12px; color: var(--ink-soft); }
+.fmt-tag {
+  font-size: 11px; font-weight: 700;
+  border: var(--line); border-radius: 6px;
+  padding: 1px 6px;
+  background: var(--yellow);
+}
+.fmt-tag.wav { background: var(--blue); }
+.fmt-tag.mp4 { background: var(--green); }
+.notice-title { margin-left: 0; }
+#notice .x.close-win { margin-left: auto; }
+.notice-body { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notice-body strong { font-weight: 600; word-break: break-all; }
+.history-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .update-body { display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .update-bar { padding: 0 16px 14px; }
 

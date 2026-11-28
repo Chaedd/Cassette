@@ -16,7 +16,7 @@ const els = {
 };
 
 const MIN_SEL = 0.1;
-const state = { duration: 0, start: 0, end: 0, peaks: [], busy: false, lastExport: null, drag: null };
+const state = { duration: 0, start: 0, end: 0, peaks: [], busy: false, lastExport: null, drag: null, pendingCut: null };
 const video = els.video;
 
 /* ---------- Temps ---------- */
@@ -44,6 +44,8 @@ const STAGES = {
   download: 'Téléchargement…',
   analyse: 'Analyse de l\'audio…',
   export: 'Export…',
+  upload: 'Envoi vers ton historique…',
+  fetch: 'Téléchargement du fichier…',
 };
 
 function showStatus(stage, percent, part) {
@@ -95,6 +97,7 @@ els.form.addEventListener('submit', async (e) => {
   setBusy(false);
 
   if (!r.ok) {
+    state.pendingCut = null;
     if (!r.canceled) showError(r.error);
     return;
   }
@@ -120,6 +123,15 @@ video.addEventListener('loadedmetadata', () => {
   if (Number.isFinite(video.duration) && video.duration > 0) {
     state.duration = video.duration;
     setSelection(0, state.duration);
+  }
+  // « Recouper » depuis l'historique : on restaure la sélection et le format
+  const cut = state.pendingCut;
+  state.pendingCut = null;
+  if (cut) {
+    setSelection(cut.start, cut.end);
+    video.currentTime = cut.start;
+    const radio = document.querySelector(`input[name="fmt"][value="${cut.format}"]`);
+    if (radio) radio.checked = true;
   }
 });
 
@@ -351,10 +363,183 @@ els.exportBtn.addEventListener('click', async () => {
   if (r.canceled) return;
   state.lastExport = r.path;
   els.exportPath.textContent = r.path;
+  $('exportSync').textContent = !r.synced
+    ? (r.syncError ? ` · historique non mis à jour (${r.syncError})` : '')
+    : r.uploaded ? ' · ajouté à l\'historique avec le fichier'
+      : r.tooBig ? ` · ajouté à l'historique sans le fichier (plus de ${limits.maxFileMb} Mo)`
+        : ' · ajouté à l\'historique';
   els.exportDone.hidden = false;
+  if (r.synced && !hist.win.hidden) refreshHistory();
 });
 
+/* ---------- Compte et historique ---------- */
+
+const hist = {
+  account: $('account'), loginBtn: $('loginBtn'), historyBtn: $('historyBtn'),
+  pill: $('userPill'), avatar: $('userAvatar'), name: $('userName'),
+  loginWin: $('login'), loginText: $('loginText'),
+  win: $('history'), list: $('historyList'), empty: $('historyEmpty'), info: $('historyInfo'), logoutBtn: $('logoutBtn'),
+  user: null,
+};
+const LOGIN_HINT = 'Connecte-toi pour retrouver tes extraits sur toutes tes machines.';
+const PROVIDER_NAMES = { discord: 'Discord', google: 'Google' };
+const providerBtns = [...document.querySelectorAll('[data-provider]')];
+
+function renderAuth(s) {
+  hist.account.hidden = !s.configured;
+  hist.user = s.user;
+  const on = !!s.user;
+  hist.loginBtn.hidden = on;
+  hist.historyBtn.hidden = !on;
+  hist.pill.hidden = !on;
+  if (on) {
+    hist.name.textContent = s.user.name;
+    hist.avatar.src = s.user.avatar || '';
+    hist.info.textContent = `Connecté avec ${PROVIDER_NAMES[s.user.provider] || s.user.provider} · ${limits.maxItems} derniers extraits, gardés ${limits.maxAgeDays} jours`;
+    hist.loginWin.hidden = true;
+  } else {
+    hist.win.hidden = true;
+  }
+}
+
+const limits = { maxItems: 5, maxFileMb: 20, maxAgeDays: 30 };
+api.historyLimits().then((r) => {
+  if (r.ok) Object.assign(limits, r);
+  return api.authState();
+}).then((r) => r.ok && renderAuth(r));
+api.onAuth(renderAuth);
+
+document.querySelectorAll('.close-win').forEach((b) => b.addEventListener('click', () => {
+  $(b.dataset.close).hidden = true;
+}));
+
+hist.loginBtn.addEventListener('click', () => {
+  hist.loginText.textContent = LOGIN_HINT;
+  providerBtns.forEach((b) => (b.disabled = false));
+  hist.loginWin.hidden = false;
+});
+
+providerBtns.forEach((btn) => btn.addEventListener('click', async () => {
+  providerBtns.forEach((b) => (b.disabled = true));
+  hist.loginText.textContent = `Termine la connexion ${PROVIDER_NAMES[btn.dataset.provider] ? `avec ${PROVIDER_NAMES[btn.dataset.provider]} ` : ''}dans ton navigateur…`;
+  const r = await api.login(btn.dataset.provider);
+  providerBtns.forEach((b) => (b.disabled = false));
+  if (r.ok) {
+    renderAuth(r);
+    openHistory();
+  } else if (!r.canceled) {
+    hist.loginText.textContent = `Connexion impossible : ${r.error}`;
+  }
+}));
+
+hist.logoutBtn.addEventListener('click', async () => {
+  const r = await api.logout();
+  if (r.ok) renderAuth(r);
+});
+
+hist.historyBtn.addEventListener('click', () => {
+  if (hist.win.hidden) openHistory();
+  else hist.win.hidden = true;
+});
+
+function openHistory() {
+  hist.win.hidden = false;
+  refreshHistory();
+}
+
+async function refreshHistory() {
+  hist.empty.hidden = true;
+  hist.list.replaceChildren(Object.assign(document.createElement('li'), { className: 'muted', textContent: 'Chargement…' }));
+  const r = await api.listHistory();
+  hist.list.replaceChildren();
+  if (!r.ok) {
+    hist.list.append(Object.assign(document.createElement('li'), { className: 'muted', textContent: `Historique indisponible : ${r.error}` }));
+    return;
+  }
+  hist.empty.hidden = r.clips.length > 0;
+  for (const c of r.clips) hist.list.append(clipItem(c));
+}
+
+function clipItem(c) {
+  const li = document.createElement('li');
+  li.className = 'clip';
+
+  const main = document.createElement('div');
+  main.className = 'clip-main';
+  const title = document.createElement('span');
+  title.className = 'clip-title';
+  title.textContent = c.title;
+  title.title = c.title;
+  const meta = document.createElement('span');
+  meta.className = 'clip-meta';
+  const day = (d) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  const size = c.file_size ? ` · ${(c.file_size / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : ' · sans fichier';
+  meta.textContent = `${fmt(c.start_s)} → ${fmt(c.end_s)}${size} · le ${day(c.created_at)}, expire le ${day(c.expires_at)}`;
+  meta.title = c.uploader || '';
+  main.append(title, meta);
+
+  const tag = document.createElement('span');
+  tag.className = `fmt-tag ${c.format}`;
+  tag.textContent = c.format.toUpperCase();
+
+  const recut = document.createElement('button');
+  recut.type = 'button';
+  recut.className = 'btn small blue';
+  recut.textContent = 'Recouper';
+  recut.title = 'Re-télécharger la vidéo et retrouver ce découpage';
+  recut.addEventListener('click', () => {
+    if (state.busy) return;
+    hist.win.hidden = true;
+    els.url.value = c.source_url;
+    state.pendingCut = { start: c.start_s, end: c.end_s, format: c.format };
+    els.form.requestSubmit();
+  });
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'x';
+  del.textContent = '×';
+  del.title = 'Retirer de l\'historique';
+  del.setAttribute('aria-label', `Retirer « ${c.title} » de l'historique`);
+  del.addEventListener('click', async () => {
+    if (!confirm(`Retirer « ${c.title} » (${fmt(c.start_s)} → ${fmt(c.end_s)}) de l'historique ?`)) return;
+    const r = await api.deleteHistory(c.id);
+    if (r.ok) refreshHistory();
+    else showError(r.error);
+  });
+
+  const actions = [recut];
+  if (c.file_id) {
+    const dl = document.createElement('button');
+    dl.type = 'button';
+    dl.className = 'btn small orange';
+    dl.textContent = 'Télécharger';
+    dl.title = 'Récupérer le fichier exporté tel quel';
+    dl.addEventListener('click', async () => {
+      if (state.busy) return;
+      hideError();
+      setBusy(true);
+      const r = await api.downloadHistory(c.id);
+      hideStatus();
+      setBusy(false);
+      if (!r.ok) {
+        if (!r.canceled) showError(r.error);
+        return;
+      }
+      if (r.canceled) return;
+      state.lastExport = r.path;
+      $('noticePath').textContent = r.path;
+      $('notice').hidden = false;
+    });
+    actions.unshift(dl);
+  }
+
+  li.append(main, tag, ...actions, del);
+  return li;
+}
+
 els.revealBtn.addEventListener('click', () => state.lastExport && api.reveal(state.lastExport));
+$('noticeReveal').addEventListener('click', () => state.lastExport && api.reveal(state.lastExport));
 
 /* ---------- Mises à jour de l'app ---------- */
 

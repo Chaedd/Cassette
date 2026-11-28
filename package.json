@@ -11,12 +11,14 @@
     "bin": "node scripts/prepare-bin.js",
     "icon": "electron scripts/make-icon.js",
     "dist": "node scripts/prepare-bin.js && electron-builder --win nsis --publish never",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "setup:appwrite": "node scripts/setup-appwrite.js"
   },
   "license": "MIT",
   "devDependencies": {
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "node-appwrite": "^32.4.0"
   },
   "build": {
     "appId": "com.chaedd.cassette",

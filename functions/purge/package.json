@@ -1,0 +1,8 @@
+{
+  "name": "cassette-purge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Fonction Appwrite planifiée : 5 extraits max par compte, purge après 30 jours.",
+  "main": "src/main.js",
+  "type": "commonjs"
+}

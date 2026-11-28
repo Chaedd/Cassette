@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const media = require('./media');
+const cloud = require('./cloud');
 
 const workRoot = path.join(app.getPath('temp'), 'cassette');
 let win = null;
@@ -124,6 +125,8 @@ handle('clip:export', async ({ start, end, format, duration }) => {
     filters: [FILTERS[format]],
   });
   if (res.canceled || !res.filePath) return { canceled: true };
+  // ffmpeg choisit le conteneur d'après l'extension : on force celle du format choisi
+  if (path.extname(res.filePath).toLowerCase() !== `.${format}`) res.filePath += `.${format}`;
   lastDir[kind] = path.dirname(res.filePath);
 
   const { signal } = startJob();
@@ -133,7 +136,51 @@ handle('clip:export', async ({ start, end, format, duration }) => {
     { signal, onProgress: (p) => send('export', p) },
   );
   exported.add(res.filePath);
+
+  // Historique cloud (si connecté) : un échec n'annule pas l'export
+  let sync = { synced: false };
+  try {
+    sync = await cloud.addClip(
+      { url: current.info.url, videoId: current.info.id, title: current.info.title, uploader: current.info.uploader, start, end, format, filePath: res.filePath },
+      (p) => send('upload', p),
+    );
+  } catch (e) {
+    sync = { synced: false, syncError: e.message };
+  }
+  return { path: res.filePath, ...sync };
+});
+
+/* ---------- Compte et historique ---------- */
+
+handle('auth:state', () => cloud.state());
+handle('auth:login', (provider) => cloud.login(provider));
+handle('auth:logout', () => cloud.logout());
+handle('history:list', async () => ({ clips: await cloud.listClips() }));
+handle('history:delete', async (id) => {
+  await cloud.deleteClip(String(id));
+  return {};
+});
+handle('history:download', async (id) => {
+  const info = await cloud.clipInfo(String(id));
+  const format = FILTERS[info.format] ? info.format : 'mp3';
+  const kind = format === 'mp4' ? 'videos' : 'music';
+  const name = sanitize(info.file_name ? path.parse(info.file_name).name : info.title);
+  const res = await dialog.showSaveDialog(win, {
+    title: 'Télécharger',
+    defaultPath: path.join(lastDir[kind] || app.getPath(kind), `${name}.${format}`),
+    filters: [FILTERS[format]],
+  });
+  if (res.canceled || !res.filePath) return { canceled: true };
+  if (path.extname(res.filePath).toLowerCase() !== `.${format}`) res.filePath += `.${format}`;
+  lastDir[kind] = path.dirname(res.filePath);
+  send('fetch', 0);
+  await cloud.downloadClip(String(id), res.filePath, (p) => send('fetch', p));
+  exported.add(res.filePath);
   return { path: res.filePath };
+});
+handle('history:limits', () => {
+  const { maxItems, maxFileBytes, maxAgeDays } = cloud.limits;
+  return { maxItems, maxFileMb: Math.round(maxFileBytes / 1024 / 1024), maxAgeDays };
 });
 
 /* ---------- Mises à jour de l'app (releases GitHub via electron-updater) ---------- */
@@ -214,6 +261,7 @@ app.whenReady().then(() => {
   fs.rmSync(workRoot, { recursive: true, force: true });
   const canUpdate = setupBinaries();
   setupUpdater();
+  cloud.init((s) => win?.webContents.send('auth', s));
   createWindow();
   if (canUpdate && !process.env.CASSETTE_NO_UPDATE) media.updateYtdlp().then((msg) => console.log('[yt-dlp]', msg));
 });

@@ -9,6 +9,15 @@ App de bureau Windows : colle un lien YouTube, choisis un extrait sur la forme d
 
 Rien d'autre à installer : yt-dlp et ffmpeg sont inclus. yt-dlp se met à jour tout seul à chaque lancement (s'il y a internet), pour suivre les changements de YouTube.
 
+### Compte et historique
+
+Le bouton **Se connecter** (en haut à droite) permet de se connecter avec Discord ou Google. Une fois connecté, chaque export est ajouté à ton **Historique**, avec le fichier s'il fait 20 Mo ou moins. Sur une autre machine, connecte-toi avec le même compte :
+
+- **Télécharger** récupère le fichier tel quel ;
+- **Recouper** re-télécharge la vidéo et retrouve le même découpage et le même format. Ça marche aussi pour les extraits sans fichier.
+
+Le serveur garde les **5 derniers extraits** de chaque compte, pendant **30 jours** au maximum. Le bouton n'apparaît que si un projet Appwrite est configuré ([guide](docs/APPWRITE.md)).
+
 ### Mises à jour de Cassette
 
 Au lancement, Cassette regarde s'il existe une version plus récente sur les [releases GitHub](https://github.com/Chaedd/Cassette/releases). Si oui, une fenêtre propose **Télécharger**, puis **Redémarrer et installer**. Le bouton de version (en haut à droite) lance une recherche manuelle. La version 0.1.0 n'a pas cette fonction : il faut installer la suivante à la main une fois.
@@ -49,6 +58,10 @@ Sans `bin/`, l'app utilise yt-dlp et ffmpeg du `PATH`. `CASSETTE_YTDLP` / `CASSE
 
 - `src/main.js` : processus principal, fenêtre, IPC, binaires embarqués, mises à jour (yt-dlp et app)
 - `src/media.js` : yt-dlp (infos, téléchargement) et ffmpeg (forme d'onde, export)
+- `src/cloud.js` : connexion Discord/Google (OAuth Appwrite, retour local), historique, envoi et téléchargement des fichiers, règles de conservation
+- `src/appwrite-config.js` : endpoint et ID du projet Appwrite, limites (5 extraits, 20 Mo, 30 jours)
+- `functions/purge/` : fonction Appwrite planifiée chaque nuit qui applique ces limites côté serveur
+- `scripts/setup-appwrite.js` : crée la base, la table, le stockage et la fonction (`npm run setup:appwrite`)
 - `src/preload.js` : pont sécurisé vers l'interface
 - `src/renderer/` : interface (HTML/CSS/JS sans framework)
 - `scripts/prepare-bin.js` : récupère yt-dlp ([release officielle](https://github.com/yt-dlp/yt-dlp/releases)) et ffmpeg ([build essentials de gyan.dev](https://www.gyan.dev/ffmpeg/builds/))
