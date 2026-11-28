@@ -1,7 +1,7 @@
 {
   "name": "cassette",
   "productName": "Cassette",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Importe un lien YouTube, découpe-le et exporte-le en MP3, MP4 ou WAV.",
   "author": "Chaedd",
   "main": "src/main.js",
