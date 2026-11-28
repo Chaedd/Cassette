@@ -84,3 +84,28 @@ npm start
 ## Changer les limites
 
 Les valeurs (5 extraits, 20 Mo, 30 jours) sont dans `src/appwrite-config.js` pour l'app. Pour la fonction, elles sont dans les variables `MAX_ITEMS` et `MAX_AGE_DAYS` (**Functions**, puis **Purge Cassette**, puis **Settings**, puis **Environment variables**). Après un changement de la limite de taille, relance `npm run setup:appwrite`.
+
+## Sécurité
+
+Le dépôt est public, donc l'endpoint et l'ID du projet le sont aussi. C'est normal : n'importe qui peut lancer Cassette et se connecter avec son propre compte. La sécurité repose sur trois protections.
+
+1. **Permissions** : chaque extrait et chaque fichier n'est lisible et supprimable que par le compte qui l'a créé. Personne ne peut lire les extraits d'un autre compte.
+2. **Filtre dans l'app** : même si quelqu'un crée, en appelant l'API directement, une entrée lisible par tous, Cassette n'affiche et ne compte que les extraits qui appartiennent au compte connecté, et à lui seul.
+3. **Fonction `purge`** : elle se déclenche à chaque nouvel extrait ou nouveau fichier, et chaque nuit. Elle supprime aussitôt :
+   - toute entrée ou fichier qui n'est pas privé à un seul compte ;
+   - les extraits au-delà de 5 par compte ;
+   - les fichiers au-delà de 2 envois en cours par compte.
+
+   Remplir le stockage en contournant l'app n'est donc plus possible.
+
+### À faire dans la console (une fois)
+
+**Auth → Settings** (méthodes de connexion) : désactive tout ce que Cassette n'utilise pas, c'est-à-dire **Email/Password**, **Anonymous**, **Magic URL**, **Email OTP** et **Phone**. Cassette n'utilise que Discord et Google. Les autres méthodes, activées par défaut, permettraient de créer des comptes à volonté sans passer par Discord ou Google.
+
+Facultatif : **Auth → Security**, puis **Users limit**, pour plafonner le nombre total de comptes.
+
+### Après une mise à jour de la purge
+
+Relance `npm.cmd run setup:appwrite` avec une clé API temporaire (droits Databases, Storage et Functions), puis supprime la clé. Le script met à jour la fonction, ses déclencheurs et les formats acceptés.
+
+Une clé API ne doit jamais être commitée ni mise dans l'app : elle ne sert qu'à ce script.

@@ -309,9 +309,20 @@ async function deleteRow(row) {
   await request('DELETE', `${rowsPath()}/${encodeURIComponent(row.$id)}`);
 }
 
+// Un extrait n'est pris en compte que s'il appartient au compte connecté, et à lui seul.
+// Sécurité : n'importe quel compte peut créer via l'API une ligne lisible par tous
+// (permission « any ») ; sans ce filtre, elle apparaîtrait dans l'historique des autres
+// et compterait dans leurs 5 extraits (au risque d'effacer les leurs).
+function isMine(row) {
+  if (!store.user || !Array.isArray(row?.$permissions)) return false;
+  const me = `user:${store.user.id}`;
+  const perms = row.$permissions;
+  return perms.includes(`read("${me}")`) && perms.every((p) => /^(read|update|delete)\("([^"]+)"\)$/.exec(p)?.[2] === me);
+}
+
 async function fetchRows() {
   const data = await request('GET', rowsPath(), { query: { queries: [q('orderDesc', '$createdAt'), q('limit', undefined, [100])] } });
-  return data?.rows || [];
+  return (data?.rows || []).filter(isMine);
 }
 
 // Garde les 5 plus récents de moins de 30 jours ; supprime le reste (ligne + fichier).
@@ -384,7 +395,9 @@ async function listClips() {
 }
 
 async function getRow(id) {
-  return request('GET', `${rowsPath()}/${encodeURIComponent(id)}`);
+  const row = await request('GET', `${rowsPath()}/${encodeURIComponent(id)}`);
+  if (!isMine(row)) throw new Error('Cet extrait n\'appartient pas à ton compte.');
+  return row;
 }
 
 async function deleteClip(id) {

@@ -118,8 +118,14 @@ function packFunction() {
   });
   console.log(`✓ Limite de ${config.maxFileBytes / 1024 / 1024} Mo par fichier appliquée`);
 
-  // Purge planifiée
-  const fn = {
+  // Purge : à chaque nouvel extrait / fichier (événements) et chaque nuit (planification).
+  // Personne ne peut l'exécuter à la main via l'API (execute vide).
+  const fileEvent = `buckets.${bucketId}.files.*.create`;
+  const rowEvents = [
+    `tablesdb.${databaseId}.tables.${tableId}.rows.*.create`, // nom des événements TablesDB
+    `databases.${databaseId}.tables.${tableId}.rows.*.create`, // ancien nom, selon la version du serveur
+  ];
+  const fnBase = {
     functionId: 'purge',
     name: 'Purge Cassette',
     runtime: sdk.Runtime.Node22,
@@ -129,9 +135,19 @@ function packFunction() {
     entrypoint: 'src/main.js',
     scopes: ['rows.read', 'rows.write', 'files.read', 'files.write'],
   };
-  if (!(await ensure('Fonction « purge »', () => functions.create(fn)))) {
-    await functions.update(fn);
+  let saved = false;
+  for (const rowEvent of rowEvents) {
+    const fn = { ...fnBase, events: [rowEvent, fileEvent] };
+    try {
+      if (!(await ensure('Fonction « purge »', () => functions.create(fn)))) await functions.update(fn);
+      console.log(`✓ Purge déclenchée par : ${fn.events.join(', ')} + chaque nuit`);
+      saved = true;
+      break;
+    } catch (e) {
+      if (!/event/i.test(e.message)) throw e; // autre erreur que le nom d'événement
+    }
   }
+  if (!saved) throw new Error('Le serveur refuse les événements de la purge (voir docs/APPWRITE.md).');
   const archive = packFunction();
   const dep = await functions.createDeployment({ functionId: 'purge', code: InputFile.fromPath(archive, 'purge.tar.gz'), activate: true, entrypoint: 'src/main.js' });
   console.log(`✓ Code de la purge envoyé (déploiement ${dep.$id}, activation automatique après le build)`);
