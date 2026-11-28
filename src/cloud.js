@@ -24,10 +24,31 @@ let store = {}; // { cookies, user: { id, name, provider } }
 
 const storeFile = () => path.join(app.getPath('userData'), 'session.bin');
 
-function loadStore() {
+// Fonctions asynchrones de safeStorage (les versions synchrones sont dépréciées).
+// Une session chiffrée par l'ancienne version se relit sans problème.
+let ready = Promise.resolve(); // chargement de la session au démarrage
+let writing = Promise.resolve(); // écritures enchaînées, jamais en parallèle
+
+async function loadStore() {
+  let buf;
   try {
-    const buf = fs.readFileSync(storeFile());
-    store = JSON.parse(safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(buf) : buf.toString('utf8'));
+    buf = await fs.promises.readFile(storeFile());
+  } catch {
+    store = {};
+    return;
+  }
+  try {
+    if (await safeStorage.isAsyncEncryptionAvailable()) {
+      const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(buf);
+      store = JSON.parse(result);
+      if (shouldReEncrypt) saveStore(); // clé renouvelée par le système : on rechiffre
+      return;
+    }
+  } catch {
+    /* fichier en clair (chiffrement indisponible à l'écriture) : lecture ci-dessous */
+  }
+  try {
+    store = JSON.parse(buf.toString('utf8'));
   } catch {
     store = {};
   }
@@ -35,18 +56,22 @@ function loadStore() {
 
 function saveStore() {
   const txt = JSON.stringify(store);
-  fs.mkdirSync(path.dirname(storeFile()), { recursive: true });
-  fs.writeFileSync(storeFile(), safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(txt) : Buffer.from(txt));
+  writing = writing
+    .then(async () => {
+      const data = (await safeStorage.isAsyncEncryptionAvailable()) ? await safeStorage.encryptStringAsync(txt) : Buffer.from(txt);
+      await fs.promises.mkdir(path.dirname(storeFile()), { recursive: true });
+      await fs.promises.writeFile(storeFile(), data);
+    })
+    .catch(() => {
+      /* session non gardée : il faudra se reconnecter au prochain lancement */
+    });
+  return writing;
 }
 
 function clearSession() {
   const had = !!store.user;
   store = {};
-  try {
-    fs.rmSync(storeFile(), { force: true });
-  } catch {
-    /* rien à faire */
-  }
+  writing = writing.then(() => fs.promises.rm(storeFile(), { force: true })).catch(() => {});
   if (had) onChange(describe());
 }
 
@@ -124,17 +149,20 @@ function describe() {
 function init(cb) {
   onChange = cb;
   if (!configured()) return;
-  loadStore();
-  // Vérifie en arrière-plan que la session est toujours valide, puis applique les règles de conservation
-  if (store.user) request('GET', '/account').then(() => enforceRetention()).catch(() => {});
+  ready = loadStore().then(() => {
+    // Vérifie en arrière-plan que la session est toujours valide, puis applique les règles de conservation
+    if (store.user) request('GET', '/account').then(() => enforceRetention()).catch(() => {});
+  });
 }
 
 async function state() {
+  await ready;
   return describe();
 }
 
-function requireUser() {
+async function requireUser() {
   if (!configured()) throw new Error('Synchronisation non configurée.');
+  await ready;
   if (!store.user) throw new Error('Connecte-toi pour retrouver ton historique.');
 }
 
@@ -165,7 +193,7 @@ async function finishLogin(userId, secret, provider) {
   if (!store.cookies) throw new Error('Session non reçue du serveur.');
   const account = await request('GET', '/account');
   store.user = { id: account.$id, name: account.name || account.email || 'Mon compte', provider };
-  saveStore();
+  await saveStore();
   onChange(describe());
 }
 
@@ -227,8 +255,10 @@ async function login(provider) {
 
 async function logout() {
   cancelLogin(Object.assign(new Error('Annulé'), { canceled: true }));
+  await ready;
   if (store.user) await request('DELETE', '/account/sessions/current').catch(() => {});
   clearSession();
+  await writing;
   return describe();
 }
 
@@ -299,6 +329,7 @@ async function enforceRetention(rows) {
 
 // Enregistre un export : fichier envoyé s'il fait 20 Mo ou moins, sinon seulement le découpage.
 async function addClip({ url, videoId, title, uploader, start, end, format, filePath }, onProgress) {
+  await ready;
   if (!configured() || !store.user) return { synced: false };
   let file = null;
   let skipped = false;
@@ -334,7 +365,7 @@ async function addClip({ url, videoId, title, uploader, start, end, format, file
 }
 
 async function listClips() {
-  requireUser();
+  await requireUser();
   const rows = await enforceRetention(await fetchRows());
   return rows.map((r) => ({
     id: r.$id,
@@ -357,13 +388,13 @@ async function getRow(id) {
 }
 
 async function deleteClip(id) {
-  requireUser();
+  await requireUser();
   await deleteRow(await getRow(id));
 }
 
 // Télécharge le fichier d'un extrait vers outPath.
 async function downloadClip(id, outPath, onProgress) {
-  requireUser();
+  await requireUser();
   const row = await getRow(id);
   if (!row.file_id) throw new Error('Pas de fichier pour cet extrait : utilise « Recouper ».');
   const res = await request('GET', `${filesPath()}/${encodeURIComponent(row.file_id)}/download`, { raw: true });
@@ -388,7 +419,7 @@ async function downloadClip(id, outPath, onProgress) {
 }
 
 async function clipInfo(id) {
-  requireUser();
+  await requireUser();
   const r = await getRow(id);
   return { title: r.title, format: r.format, file_name: r.file_name };
 }
