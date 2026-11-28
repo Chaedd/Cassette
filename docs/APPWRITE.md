@@ -6,7 +6,7 @@ Ce que tu obtiens :
 
 - connexion avec Discord ou Google ;
 - les **5 derniers extraits** de chaque compte, avec leur fichier s'il fait **20 Mo ou moins** ;
-- tout est **supprimé au bout de 30 jours**, par l'app et par une fonction qui tourne chaque nuit sur le serveur.
+- tout est **supprimé au bout de 30 jours**, par l'app et par une fonction côté serveur.
 
 Dans tout le guide :
 
@@ -63,7 +63,7 @@ Le script crée :
 
 - la base `cassette` et la table `clips` (l'historique). Chaque ligne n'est lisible et supprimable que par son auteur ;
 - le stockage `exports`, limité à **20 Mo par fichier** (refusé par le serveur au-delà), en MP3, WAV, MP4, GIF, WebM et MKV seulement et chiffré ;
-- la fonction `purge`, lancée **chaque nuit à 3 h (UTC)**. Elle garde les 5 derniers extraits de chaque compte, supprime tout ce qui a plus de 30 jours, et efface les fichiers orphelins.
+- la fonction `purge`, lancée **à chaque nouvel extrait ou nouveau fichier**, et aussi **chaque nuit à 3 h (UTC)** si ton plan autorise la planification (le plan gratuit ne l'autorise pas : le script s'en passe alors). Elle garde les 5 derniers extraits de chaque compte, supprime tout ce qui a plus de 30 jours, et efface les fichiers orphelins.
 
 Le script peut être relancé sans risque, par exemple après une mise à jour de la purge. La clé API ne sert qu'à ce script : **ne la mets jamais dans l'app**. Tu peux la supprimer ensuite.
 
@@ -91,7 +91,7 @@ Le dépôt est public, donc l'endpoint et l'ID du projet le sont aussi. C'est no
 
 1. **Permissions** : chaque extrait et chaque fichier n'est lisible et supprimable que par le compte qui l'a créé. Personne ne peut lire les extraits d'un autre compte.
 2. **Filtre dans l'app** : même si quelqu'un crée, en appelant l'API directement, une entrée lisible par tous, Cassette n'affiche et ne compte que les extraits qui appartiennent au compte connecté, et à lui seul.
-3. **Fonction `purge`** : elle se déclenche à chaque nouvel extrait ou nouveau fichier, et chaque nuit. Elle supprime aussitôt :
+3. **Fonction `purge`** : elle se déclenche à chaque nouvel extrait ou nouveau fichier (et chaque nuit si ton plan le permet). À chaque passage, elle vérifie **tous les comptes** et supprime aussitôt :
    - toute entrée ou fichier qui n'est pas privé à un seul compte ;
    - les extraits au-delà de 5 par compte ;
    - les fichiers au-delà de 2 envois en cours par compte.

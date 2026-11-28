@@ -62,7 +62,7 @@ Sans `bin/`, l'app utilise yt-dlp et ffmpeg du `PATH`. `CASSETTE_YTDLP` / `CASSE
 - `src/media.js` : yt-dlp (infos, téléchargement) et ffmpeg (forme d'onde, export)
 - `src/cloud.js` : connexion Discord/Google (OAuth Appwrite, retour local), historique, envoi et téléchargement des fichiers, règles de conservation
 - `src/appwrite-config.js` : endpoint et ID du projet Appwrite, limites (5 extraits, 20 Mo, 30 jours)
-- `functions/purge/` : fonction Appwrite planifiée chaque nuit qui applique ces limites côté serveur
+- `functions/purge/` : fonction Appwrite, déclenchée à chaque envoi (et chaque nuit si le plan le permet), qui applique ces limites côté serveur
 - `scripts/setup-appwrite.js` : crée la base, la table, le stockage et la fonction (`npm run setup:appwrite`)
 - `src/preload.js` : pont sécurisé vers l'interface
 - `src/renderer/` : interface (HTML/CSS/JS sans framework)

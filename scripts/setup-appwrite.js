@@ -31,7 +31,18 @@ const storage = new sdk.Storage(client);
 const functions = new sdk.Functions(client);
 const { databaseId, tableId, bucketId } = config;
 
-async function ensure(label, fn) {
+// Crée un élément s'il n'existe pas. On vérifie d'abord avec `get` : sur le plan gratuit,
+// Appwrite refuse une création au-delà du quota AVANT de signaler que l'élément existe déjà.
+async function ensure(label, fn, get) {
+  if (get) {
+    try {
+      await get();
+      console.log(`✓ ${label} existe déjà`);
+      return false;
+    } catch (e) {
+      if (e.code !== 404) throw new Error(`${label} : ${e.message}`);
+    }
+  }
   try {
     await fn();
     console.log(`✓ ${label} créé`);
@@ -79,7 +90,7 @@ function packFunction() {
 
 (async () => {
   // Historique
-  await ensure(`Base « ${databaseId} »`, () => db.create({ databaseId, name: 'Cassette' }));
+  await ensure(`Base « ${databaseId} »`, () => db.create({ databaseId, name: 'Cassette' }), () => db.get({ databaseId }));
   const created = await ensure(`Table « ${tableId} »`, () =>
     db.createTable({
       databaseId,
@@ -91,8 +102,14 @@ function packFunction() {
       rowSecurity: true,
       columns: COLUMNS,
     }),
+    () => db.getTable({ databaseId, tableId }),
   );
-  if (!created) for (const c of COLUMNS) await ensure(`  colonne « ${c.key} »`, () => createColumn(c));
+  if (!created) {
+    // Table existante : on n'ajoute que les colonnes manquantes
+    const table = await db.getTable({ databaseId, tableId });
+    const have = new Set((table.columns || []).map((c) => c.key));
+    for (const c of COLUMNS) if (!have.has(c.key)) await ensure(`  colonne « ${c.key} »`, () => createColumn(c));
+  }
   if (!created) {
     // Formats acceptés (ajout du GIF, etc.) : met à jour la liste existante
     await db.updateEnumColumn({ databaseId, tableId, key: 'format', elements: FORMATS, required: true, xdefault: null });
@@ -111,6 +128,7 @@ function packFunction() {
       encryption: true,
       antivirus: false,
     }),
+    () => storage.getBucket({ bucketId }),
   );
   await storage.updateBucket({
     bucketId, name: 'Exports', permissions: [sdk.Permission.create(sdk.Role.users())], fileSecurity: true,
@@ -135,16 +153,21 @@ function packFunction() {
     entrypoint: 'src/main.js',
     scopes: ['rows.read', 'rows.write', 'files.read', 'files.write'],
   };
+  // Le plan gratuit peut refuser la planification (cron) : la purge reste alors déclenchée
+  // à chaque nouvel extrait ou fichier, ce qui suffit à appliquer les règles.
   let saved = false;
-  for (const rowEvent of rowEvents) {
-    const fn = { ...fnBase, events: [rowEvent, fileEvent] };
+  let withSchedule = true;
+  for (let i = 0; i < rowEvents.length && !saved; ) {
+    const fn = { ...fnBase, events: [rowEvents[i], fileEvent], schedule: withSchedule ? fnBase.schedule : '' };
     try {
-      if (!(await ensure('Fonction « purge »', () => functions.create(fn)))) await functions.update(fn);
-      console.log(`✓ Purge déclenchée par : ${fn.events.join(', ')} + chaque nuit`);
+      if (!(await ensure('Fonction « purge »', () => functions.create(fn), () => functions.get({ functionId: 'purge' })))) await functions.update(fn);
+      console.log(`✓ Purge déclenchée par : ${fn.events.join(', ')}${withSchedule ? ' + chaque nuit' : ''}`);
+      if (!withSchedule) console.log('  (pas de passage nocturne : ton plan Appwrite n\'autorise pas la planification)');
       saved = true;
-      break;
     } catch (e) {
-      if (!/event/i.test(e.message)) throw e; // autre erreur que le nom d'événement
+      if (withSchedule && /cron|schedule/i.test(e.message)) withSchedule = false; // on réessaie sans planification
+      else if (/event/i.test(e.message)) i++; // nom d'événement refusé : forme suivante
+      else throw e;
     }
   }
   if (!saved) throw new Error('Le serveur refuse les événements de la purge (voir docs/APPWRITE.md).');
