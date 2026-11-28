@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -15,14 +15,18 @@ const exported = new Set();
 const lastDir = {};
 
 function createWindow() {
+  // Large au lancement (éditeur + colonne historique), sans dépasser l'écran
+  const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1120,
-    height: 880,
+    width: Math.min(1520, sw - 40),
+    height: Math.min(920, sh - 40),
+    center: true,
     minWidth: 760,
     minHeight: 600,
     backgroundColor: '#ebe1d4',
     autoHideMenuBar: true,
     title: 'Cassette',
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -66,7 +70,10 @@ function stamp(t) {
 
 handle('tools:check', () => media.checkTools());
 
-handle('source:load', async (url) => {
+const QUALITIES = ['max', '1080', '720'];
+
+handle('source:load', async (url, quality = '1080') => {
+  quality = QUALITIES.includes(String(quality)) ? String(quality) : '1080';
   let parsed;
   try {
     parsed = new URL(String(url).trim());
@@ -83,13 +90,14 @@ handle('source:load', async (url) => {
   const dir = fs.mkdtempSync(path.join(workRoot, 'src-'));
   try {
     send('download', 0);
-    const file = await media.download(parsed.href, dir, { signal, onProgress: (p) => send('download', p.percent, { part: p.part }) });
+    const file = await media.download(parsed.href, dir, { signal, quality, onProgress: (p) => send('download', p.percent, { part: p.part }) });
     send('analyse');
-    const peaks = await media.peaks(file, { signal });
+    const [peaks, src] = await Promise.all([media.peaks(file, { signal }), media.probe(file)]);
+    const ext = path.extname(file).slice(1).toLowerCase();
 
     if (current) fs.rmSync(current.dir, { recursive: true, force: true });
-    current = { dir, file, info };
-    return { info, fileUrl: pathToFileURL(file).href, peaks };
+    current = { dir, file, info, src: { ...src, ext } };
+    return { info, fileUrl: pathToFileURL(file).href, peaks, source: { ...src, ext } };
   } catch (err) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw err;
@@ -105,34 +113,50 @@ const FILTERS = {
   mp3: { name: 'Audio MP3', extensions: ['mp3'] },
   wav: { name: 'Audio WAV', extensions: ['wav'] },
   mp4: { name: 'Vidéo MP4', extensions: ['mp4'] },
+  gif: { name: 'GIF animé', extensions: ['gif'] },
+  original: { name: 'Vidéo originale', extensions: [] }, // extension = celle de la source
 };
+// Extension réelle d'un format (Original garde le conteneur de la source : webm, mp4, mkv)
+const extOf = (format, srcExt) => (format === 'original' ? srcExt || 'mp4' : format);
+const filterOf = (format, ext) => ({ name: FILTERS[format].name, extensions: [ext] });
+// Dossier proposé par défaut selon le format
+const kindOf = (format) => ({ mp4: 'videos', original: 'videos', gif: 'pictures' })[format] || 'music';
 
-handle('clip:export', async ({ start, end, format, duration }) => {
+handle('clip:export', async ({ start, end, format, duration, maxMb }) => {
   if (!current) throw new Error('Aucune source chargée.');
   if (!FILTERS[format]) throw new Error('Format inconnu.');
   start = Number(start);
   end = Number(end);
   if (!(start >= 0 && end > start + 0.05)) throw new Error('Sélection invalide.');
+  // Poids maximum demandé (en Mo), facultatif
+  let maxBytes = null;
+  if (maxMb != null && maxMb !== '') {
+    const mb = Number(maxMb);
+    if (!(mb >= 0.01 && mb <= 4000)) throw new Error('Poids max invalide (entre 0,01 et 4000 Mo).');
+    maxBytes = Math.floor(mb * 1024 * 1024);
+  }
 
   const full = start < 0.05 && Math.abs(end - (Number(duration) || current.info.duration)) < 0.1;
   const base = sanitize(current.info.title) + (full ? '' : ` (${stamp(start)}-${stamp(end)})`);
-  const kind = format === 'mp4' ? 'videos' : 'music';
+  const kind = kindOf(format);
   const dir = lastDir[kind] || app.getPath(kind);
+  const ext = extOf(format, current.src?.ext);
+  if (format === 'original') maxBytes = null; // copie sans réencodage : le poids est celui de la source
 
   const res = await dialog.showSaveDialog(win, {
     title: 'Exporter',
-    defaultPath: path.join(dir, `${base}.${format}`),
-    filters: [FILTERS[format]],
+    defaultPath: path.join(dir, `${base}.${ext}`),
+    filters: [filterOf(format, ext)],
   });
   if (res.canceled || !res.filePath) return { canceled: true };
   // ffmpeg choisit le conteneur d'après l'extension : on force celle du format choisi
-  if (path.extname(res.filePath).toLowerCase() !== `.${format}`) res.filePath += `.${format}`;
+  if (path.extname(res.filePath).toLowerCase() !== `.${ext}`) res.filePath += `.${ext}`;
   lastDir[kind] = path.dirname(res.filePath);
 
   const { signal } = startJob();
   send('export', 0);
-  await media.exportClip(
-    { src: current.file, out: res.filePath, start, end, format, title: current.info.title, artist: current.info.uploader },
+  const result = await media.exportClip(
+    { src: current.file, out: res.filePath, start, end, format, title: current.info.title, artist: current.info.uploader, maxBytes, hdr: !!current.src?.hdr, full },
     { signal, onProgress: (p) => send('export', p) },
   );
   exported.add(res.filePath);
@@ -147,7 +171,7 @@ handle('clip:export', async ({ start, end, format, duration }) => {
   } catch (e) {
     sync = { synced: false, syncError: e.message };
   }
-  return { path: res.filePath, ...sync };
+  return { path: res.filePath, size: result.size, reached: result.reached, maxBytes, ...sync };
 });
 
 /* ---------- Compte et historique ---------- */
@@ -163,15 +187,16 @@ handle('history:delete', async (id) => {
 handle('history:download', async (id) => {
   const info = await cloud.clipInfo(String(id));
   const format = FILTERS[info.format] ? info.format : 'mp3';
-  const kind = format === 'mp4' ? 'videos' : 'music';
+  const ext = format === 'original' ? (path.extname(info.file_name || '').slice(1).toLowerCase() || 'mp4') : format;
+  const kind = kindOf(format);
   const name = sanitize(info.file_name ? path.parse(info.file_name).name : info.title);
   const res = await dialog.showSaveDialog(win, {
     title: 'Télécharger',
-    defaultPath: path.join(lastDir[kind] || app.getPath(kind), `${name}.${format}`),
-    filters: [FILTERS[format]],
+    defaultPath: path.join(lastDir[kind] || app.getPath(kind), `${name}.${ext}`),
+    filters: [filterOf(format, ext)],
   });
   if (res.canceled || !res.filePath) return { canceled: true };
-  if (path.extname(res.filePath).toLowerCase() !== `.${format}`) res.filePath += `.${format}`;
+  if (path.extname(res.filePath).toLowerCase() !== `.${ext}`) res.filePath += `.${ext}`;
   lastDir[kind] = path.dirname(res.filePath);
   send('fetch', 0);
   await cloud.downloadClip(String(id), res.filePath, (p) => send('fetch', p));

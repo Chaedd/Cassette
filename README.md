@@ -1,6 +1,6 @@
 # Cassette
 
-App de bureau Windows : colle un lien YouTube, choisis un extrait sur la forme d'onde, exporte en **MP3**, **WAV** ou **MP4**.
+App de bureau Windows : colle un lien YouTube, choisis un extrait sur la forme d'onde, exporte en **MP3**, **WAV**, **MP4** ou **GIF**.
 
 ## Installer (utilisateurs)
 
@@ -24,7 +24,7 @@ Au lancement, Cassette regarde s'il existe une version plus récente sur les [re
 
 ## Utilisation
 
-1. Colle un lien et clique sur **Importer**. La vidéo est téléchargée dans un dossier temporaire (1080p max).
+1. Colle un lien, choisis la qualité (**1080p** par défaut, **720p**, ou **Max** jusqu'à 2160p et plus), puis clique sur **Importer**. La vidéo est téléchargée dans un dossier temporaire.
 2. Glisse les bords du cadre sur la forme d'onde, ou tape les temps dans **Début** / **Fin** (`1:23.4`).
 3. Choisis le format, puis **Exporter**.
 
@@ -34,7 +34,9 @@ Au lancement, Cassette regarde s'il existe une version plus récente sur les [re
 | I / O | Début / fin à la position actuelle |
 | ← → | ±1 s (Maj : ±5 s) |
 
-Exports : MP3 320 kb/s, WAV 16 bits 44,1 kHz, MP4 H.264 + AAC (réencodé pour couper à l'image près).
+Pour récupérer une vidéo en qualité maximale : choisis **Max**, importe, clique sur **Tout garder**, puis exporte en **Original**. La vidéo et le son sont copiés tels quels, sans réencodage : c'est instantané et sans perte, souvent en `.webm` (VP9, lisible par VLC, les navigateurs et le lecteur Windows). Sur un extrait, la coupe en Original se cale sur les images clés et peut commencer quelques secondes plus tôt ; pour une coupe exacte, utilise MP4.
+
+Exports : MP3 320 kb/s, WAV 16 bits 44,1 kHz, MP4 H.264 + AAC (réencodé pour couper à l'image près), GIF animé (480 px, 15 images/s, en boucle).
 
 ## Développement
 

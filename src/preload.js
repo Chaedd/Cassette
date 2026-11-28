@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cassette', {
   checkTools: () => ipcRenderer.invoke('tools:check'),
-  load: (url) => ipcRenderer.invoke('source:load', url),
+  load: (url, quality) => ipcRenderer.invoke('source:load', url, quality),
   cancel: () => ipcRenderer.invoke('job:cancel'),
   exportClip: (opts) => ipcRenderer.invoke('clip:export', opts),
   reveal: (filePath) => ipcRenderer.invoke('file:reveal', filePath),

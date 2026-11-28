@@ -45,6 +45,9 @@ async function ensure(label, fn) {
   }
 }
 
+const FORMATS = ['mp3', 'wav', 'mp4', 'gif', 'original']; // formats d'export
+const EXTENSIONS = ['mp3', 'wav', 'mp4', 'gif', 'webm', 'mkv']; // fichiers acceptés dans le stockage
+
 const COLUMNS = [
   { key: 'source_url', type: 'varchar', size: 2048, required: true },
   { key: 'video_id', type: 'varchar', size: 64, required: false },
@@ -52,7 +55,7 @@ const COLUMNS = [
   { key: 'uploader', type: 'varchar', size: 256, required: false },
   { key: 'start_s', type: 'double', required: true },
   { key: 'end_s', type: 'double', required: true },
-  { key: 'format', type: 'enum', elements: ['mp3', 'wav', 'mp4'], required: true },
+  { key: 'format', type: 'enum', elements: FORMATS, required: true },
   { key: 'file_id', type: 'varchar', size: 64, required: false },
   { key: 'file_name', type: 'varchar', size: 256, required: false },
   { key: 'file_size', type: 'integer', required: false },
@@ -90,6 +93,11 @@ function packFunction() {
     }),
   );
   if (!created) for (const c of COLUMNS) await ensure(`  colonne « ${c.key} »`, () => createColumn(c));
+  if (!created) {
+    // Formats acceptés (ajout du GIF, etc.) : met à jour la liste existante
+    await db.updateEnumColumn({ databaseId, tableId, key: 'format', elements: FORMATS, required: true, xdefault: null });
+    console.log(`✓ Formats acceptés : ${FORMATS.join(', ')}`);
+  }
 
   // Fichiers : 20 Mo max, chaque fichier n'est visible que par son auteur
   await ensure(`Stockage « ${bucketId} »`, () =>
@@ -99,14 +107,14 @@ function packFunction() {
       permissions: [sdk.Permission.create(sdk.Role.users())],
       fileSecurity: true,
       maximumFileSize: config.maxFileBytes,
-      allowedFileExtensions: ['mp3', 'wav', 'mp4'],
+      allowedFileExtensions: EXTENSIONS,
       encryption: true,
       antivirus: false,
     }),
   );
   await storage.updateBucket({
     bucketId, name: 'Exports', permissions: [sdk.Permission.create(sdk.Role.users())], fileSecurity: true,
-    maximumFileSize: config.maxFileBytes, allowedFileExtensions: ['mp3', 'wav', 'mp4'], encryption: true, antivirus: false,
+    maximumFileSize: config.maxFileBytes, allowedFileExtensions: EXTENSIONS, encryption: true, antivirus: false,
   });
   console.log(`✓ Limite de ${config.maxFileBytes / 1024 / 1024} Mo par fichier appliquée`);
 

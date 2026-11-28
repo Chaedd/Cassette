@@ -92,7 +92,7 @@ els.form.addEventListener('submit', async (e) => {
   hideError();
   setBusy(true);
   showStatus('info', null);
-  const r = await api.load(url);
+  const r = await api.load(url, quality.value);
   hideStatus();
   setBusy(false);
 
@@ -104,7 +104,13 @@ els.form.addEventListener('submit', async (e) => {
   openEditor(r);
 });
 
-function openEditor({ info, fileUrl, peaks }) {
+const CODEC_NAMES = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', vp8: 'VP8', av1: 'AV1' };
+
+function openEditor({ info, fileUrl, peaks, source }) {
+  state.source = source || null;
+  $('srcInfo').textContent = source && source.height
+    ? [`${source.height}p`, CODEC_NAMES[source.vcodec] || (source.vcodec || '').toUpperCase(), source.hdr ? 'HDR' : ''].filter(Boolean).join(' · ')
+    : '';
   video.pause();
   state.peaks = peaks;
   state.duration = info.duration || 0;
@@ -222,7 +228,36 @@ video.addEventListener('seeked', () => { if (video.paused) tick(); });
 /* ---------- Forme d'onde ---------- */
 
 const ctx = els.wave.getContext('2d');
-const COLORS = { on: '#e5683c', off: '#d6c7b8', shade: 'rgba(159,216,168,0.45)', ink: '#5b2a3c', paper: '#fffaf2', head: '#3d7fb0' };
+// Couleurs lues dans le thème actif (clair / sombre)
+let COLORS = {};
+function readColors() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name) => css.getPropertyValue(name).trim();
+  COLORS = { on: v('--orange'), off: v('--wave-off'), shade: v('--wave-shade'), ink: v('--edge'), paper: v('--field'), head: v('--wave-head') };
+}
+readColors();
+
+/* ---------- Thème clair / sombre ---------- */
+
+const themeToggle = $('themeToggle');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const dark = theme === 'dark';
+  themeToggle.setAttribute('aria-checked', String(dark));
+  themeToggle.title = dark ? 'Passer en mode clair' : 'Passer en mode sombre';
+  readColors();
+  draw();
+}
+themeToggle.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  try {
+    localStorage.setItem('cassette-theme', next);
+  } catch {
+    /* stockage indisponible : le choix ne sera pas gardé */
+  }
+  applyTheme(next);
+});
+applyTheme(document.documentElement.dataset.theme || 'light');
 
 function resizeWave() {
   const dpr = window.devicePixelRatio || 1;
@@ -347,13 +382,43 @@ document.addEventListener('keydown', (e) => {
 
 /* ---------- Export ---------- */
 
+/* Poids max : vide = qualité maximale ; mémorisé entre deux lancements */
+const maxSize = $('maxSize');
+const mbText = (bytes) => `${(bytes / 1048576).toFixed(bytes < 10485760 ? 2 : 1).replace('.', ',')} Mo`;
+function readMaxMb() {
+  const raw = maxSize.value.trim().replace(',', '.').replace(/\s*mo$/i, '');
+  if (!raw) return { ok: true, value: null };
+  const v = Number(raw);
+  return { ok: Number.isFinite(v) && v >= 0.01 && v <= 4000, value: v };
+}
+try {
+  maxSize.value = localStorage.getItem('cassette-max-mb') || '';
+} catch {
+  /* stockage indisponible */
+}
+maxSize.addEventListener('input', () => maxSize.classList.toggle('invalid', !readMaxMb().ok));
+maxSize.addEventListener('change', () => {
+  if (!readMaxMb().ok) return; // on ne mémorise qu'une valeur valide
+  try {
+    localStorage.setItem('cassette-max-mb', maxSize.value.trim());
+  } catch {
+    /* ignoré */
+  }
+});
+
 els.exportBtn.addEventListener('click', async () => {
   if (state.busy) return;
   const format = document.querySelector('input[name="fmt"]:checked').value;
+  const max = readMaxMb();
+  if (!max.ok) {
+    maxSize.classList.add('invalid');
+    showError('Poids max invalide : indique un nombre de Mo (ex. 8 ou 2,5), ou laisse vide.');
+    return;
+  }
   video.pause();
   hideError();
   setBusy(true);
-  const r = await api.exportClip({ start: state.start, end: state.end, format, duration: state.duration });
+  const r = await api.exportClip({ start: state.start, end: state.end, format, duration: state.duration, maxMb: max.value });
   hideStatus();
   setBusy(false);
   if (!r.ok) {
@@ -363,6 +428,7 @@ els.exportBtn.addEventListener('click', async () => {
   if (r.canceled) return;
   state.lastExport = r.path;
   els.exportPath.textContent = r.path;
+  $('exportSize').textContent = ` · ${mbText(r.size)}${r.reached ? '' : ` (au plus léger possible, au-dessus des ${mbText(r.maxBytes)} demandés)`}`;
   $('exportSync').textContent = !r.synced
     ? (r.syncError ? ` · historique non mis à jour (${r.syncError})` : '')
     : r.uploaded ? ' · ajouté à l\'historique avec le fichier'
@@ -375,7 +441,7 @@ els.exportBtn.addEventListener('click', async () => {
 /* ---------- Compte et historique ---------- */
 
 const hist = {
-  account: $('account'), loginBtn: $('loginBtn'), historyBtn: $('historyBtn'),
+  side: $('side'), account: $('account'),
   pill: $('userPill'), avatar: $('userAvatar'), name: $('userName'),
   loginWin: $('login'), loginText: $('loginText'),
   win: $('history'), list: $('historyList'), empty: $('historyEmpty'), info: $('historyInfo'), logoutBtn: $('logoutBtn'),
@@ -385,21 +451,27 @@ const LOGIN_HINT = 'Connecte-toi pour retrouver tes extraits sur toutes tes mach
 const PROVIDER_NAMES = { discord: 'Discord', google: 'Google' };
 const providerBtns = [...document.querySelectorAll('[data-provider]')];
 
+// Colonne de droite : connexion si déconnecté, historique si connecté
 function renderAuth(s) {
-  hist.account.hidden = !s.configured;
+  const wasOn = !!hist.user;
   hist.user = s.user;
   const on = !!s.user;
-  hist.loginBtn.hidden = on;
-  hist.historyBtn.hidden = !on;
+  hist.side.hidden = !s.configured;
+  document.body.classList.toggle('with-side', !!s.configured);
+  hist.account.hidden = !on;
   hist.pill.hidden = !on;
+  hist.loginWin.hidden = on;
+  hist.win.hidden = !on;
   if (on) {
     hist.name.textContent = s.user.name;
     hist.avatar.src = s.user.avatar || '';
-    hist.info.textContent = `Connecté avec ${PROVIDER_NAMES[s.user.provider] || s.user.provider} · ${limits.maxItems} derniers extraits, gardés ${limits.maxAgeDays} jours`;
-    hist.loginWin.hidden = true;
+    hist.info.textContent = `Via ${PROVIDER_NAMES[s.user.provider] || s.user.provider} · ${limits.maxItems} extraits max, ${limits.maxAgeDays} jours`;
+    if (!wasOn) refreshHistory();
   } else {
-    hist.win.hidden = true;
+    hist.loginText.textContent = LOGIN_HINT;
+    providerBtns.forEach((b) => (b.disabled = false));
   }
+  requestAnimationFrame(resizeWave); // la largeur de l'éditeur dépend de la colonne
 }
 
 const limits = { maxItems: 5, maxFileMb: 20, maxAgeDays: 30 };
@@ -413,12 +485,6 @@ document.querySelectorAll('.close-win').forEach((b) => b.addEventListener('click
   $(b.dataset.close).hidden = true;
 }));
 
-hist.loginBtn.addEventListener('click', () => {
-  hist.loginText.textContent = LOGIN_HINT;
-  providerBtns.forEach((b) => (b.disabled = false));
-  hist.loginWin.hidden = false;
-});
-
 providerBtns.forEach((btn) => btn.addEventListener('click', async () => {
   providerBtns.forEach((b) => (b.disabled = true));
   hist.loginText.textContent = `Termine la connexion ${PROVIDER_NAMES[btn.dataset.provider] ? `avec ${PROVIDER_NAMES[btn.dataset.provider]} ` : ''}dans ton navigateur…`;
@@ -426,7 +492,6 @@ providerBtns.forEach((btn) => btn.addEventListener('click', async () => {
   providerBtns.forEach((b) => (b.disabled = false));
   if (r.ok) {
     renderAuth(r);
-    openHistory();
   } else if (!r.canceled) {
     hist.loginText.textContent = `Connexion impossible : ${r.error}`;
   }
@@ -435,11 +500,6 @@ providerBtns.forEach((btn) => btn.addEventListener('click', async () => {
 hist.logoutBtn.addEventListener('click', async () => {
   const r = await api.logout();
   if (r.ok) renderAuth(r);
-});
-
-hist.historyBtn.addEventListener('click', () => {
-  if (hist.win.hidden) openHistory();
-  else hist.win.hidden = true;
 });
 
 function openHistory() {
@@ -474,7 +534,7 @@ function clipItem(c) {
   meta.className = 'clip-meta';
   const day = (d) => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
   const size = c.file_size ? ` · ${(c.file_size / 1024 / 1024).toFixed(1).replace('.', ',')} Mo` : ' · sans fichier';
-  meta.textContent = `${fmt(c.start_s)} → ${fmt(c.end_s)}${size} · le ${day(c.created_at)}, expire le ${day(c.expires_at)}`;
+  meta.textContent = `${fmt(c.start_s)} → ${fmt(c.end_s)}${size}\nle ${day(c.created_at)} · expire le ${day(c.expires_at)}`;
   meta.title = c.uploader || '';
   main.append(title, meta);
 
@@ -489,7 +549,6 @@ function clipItem(c) {
   recut.title = 'Re-télécharger la vidéo et retrouver ce découpage';
   recut.addEventListener('click', () => {
     if (state.busy) return;
-    hist.win.hidden = true;
     els.url.value = c.source_url;
     state.pendingCut = { start: c.start_s, end: c.end_s, format: c.format };
     els.form.requestSubmit();
@@ -502,7 +561,13 @@ function clipItem(c) {
   del.title = 'Retirer de l\'historique';
   del.setAttribute('aria-label', `Retirer « ${c.title} » de l'historique`);
   del.addEventListener('click', async () => {
-    if (!confirm(`Retirer « ${c.title} » (${fmt(c.start_s)} → ${fmt(c.end_s)}) de l'historique ?`)) return;
+    const yes = await confirmDialog({
+      title: 'Retirer.exe',
+      text: `Retirer « ${c.title} » de l'historique ?`,
+      detail: `Extrait ${fmt(c.start_s)} → ${fmt(c.end_s)}${c.file_id ? ', fichier compris' : ''}. Tes fichiers déjà exportés sur ce PC ne sont pas touchés.`,
+      ok: 'Retirer',
+    });
+    if (!yes) return;
     const r = await api.deleteHistory(c.id);
     if (r.ok) refreshHistory();
     else showError(r.error);
@@ -587,13 +652,13 @@ api.onUpdate(({ state, version, percent, error }) => {
   if (state !== 'available') upd.manual = upd.manual && state === 'downloading';
 });
 
-upd.action.addEventListener('click', () => {
+upd.action.addEventListener('click', async () => {
   if (upd.next === 'download') {
     upd.next = null;
     showUpdate('Téléchargement de la mise à jour… 0 %', { percent: 0 });
     api.downloadUpdate();
   } else if (upd.next === 'install') {
-    if (state.busy && !confirm('Une tâche est en cours. Redémarrer quand même ?')) return;
+    if (state.busy && !(await confirmDialog({ title: 'Redemarrer.exe', text: 'Une tâche est en cours.', detail: 'Elle sera interrompue si Cassette redémarre maintenant pour installer la mise à jour.', ok: 'Redémarrer' }))) return;
     api.installUpdate();
   }
 });
@@ -611,6 +676,74 @@ upd.versionBtn.addEventListener('click', async () => {
 
 api.version().then((r) => r.ok && (upd.versionBtn.textContent = `v${r.version}`));
 setTimeout(() => api.checkUpdate(), 3000); // vérification silencieuse au démarrage
+
+/* ---------- Qualité de téléchargement ---------- */
+
+const quality = $('quality');
+try {
+  const saved = localStorage.getItem('cassette-quality');
+  if ([...quality.options].some((o) => o.value === saved)) quality.value = saved;
+} catch {
+  /* stockage indisponible */
+}
+quality.addEventListener('change', () => {
+  try {
+    localStorage.setItem('cassette-quality', quality.value);
+  } catch {
+    /* ignoré */
+  }
+});
+
+/* ---------- Format « Original » : pas de poids max (copie sans réencodage) ---------- */
+
+function syncFormatOptions() {
+  const original = document.querySelector('input[name="fmt"]:checked').value === 'original';
+  maxSize.disabled = original;
+  maxSize.closest('.weight').classList.toggle('disabled', original);
+  maxSize.placeholder = original ? '—' : 'auto';
+}
+document.querySelectorAll('input[name="fmt"]').forEach((r) => r.addEventListener('change', syncFormatOptions));
+syncFormatOptions();
+
+/* ---------- Fenêtre de confirmation (remplace confirm()) ---------- */
+
+function confirmDialog({ title = 'Confirmer.exe', text, detail = '', ok = 'OK', cancel = 'Annuler' }) {
+  const box = $('confirm');
+  const okBtn = $('confirmOk');
+  const cancelBtn = $('confirmCancel');
+  $('confirmTitle').textContent = title;
+  $('confirmText').textContent = text;
+  $('confirmDetail').textContent = detail;
+  $('confirmDetail').hidden = !detail;
+  okBtn.textContent = ok;
+  cancelBtn.textContent = cancel;
+  const previous = document.activeElement;
+  box.hidden = false;
+  cancelBtn.focus(); // action sans risque par défaut
+  return new Promise((resolve) => {
+    const close = (answer) => {
+      box.hidden = true;
+      okBtn.removeEventListener('click', yes);
+      cancelBtn.removeEventListener('click', no);
+      box.removeEventListener('mousedown', outside);
+      document.removeEventListener('keydown', keys, true);
+      previous?.focus?.();
+      resolve(answer);
+    };
+    const yes = () => close(true);
+    const no = () => close(false);
+    const outside = (e) => { if (e.target === box) close(false); };
+    const keys = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
+      if (e.key === 'Tab') { e.preventDefault(); (document.activeElement === okBtn ? cancelBtn : okBtn).focus(); }
+      if (e.key === ' ' || e.key === 'Enter') e.stopPropagation(); // pas de lecture vidéo derrière
+    };
+    okBtn.addEventListener('click', yes);
+    cancelBtn.addEventListener('click', no);
+    box.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', keys, true);
+  });
+}
 
 /* ---------- Démarrage ---------- */
 

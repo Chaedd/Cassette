@@ -62,7 +62,7 @@ npm run setup:appwrite
 Le script crée :
 
 - la base `cassette` et la table `clips` (l'historique). Chaque ligne n'est lisible et supprimable que par son auteur ;
-- le stockage `exports`, limité à **20 Mo par fichier** (refusé par le serveur au-delà), en MP3/WAV/MP4 seulement et chiffré ;
+- le stockage `exports`, limité à **20 Mo par fichier** (refusé par le serveur au-delà), en MP3, WAV, MP4, GIF, WebM et MKV seulement et chiffré ;
 - la fonction `purge`, lancée **chaque nuit à 3 h (UTC)**. Elle garde les 5 derniers extraits de chaque compte, supprime tout ce qui a plus de 30 jours, et efface les fichiers orphelins.
 
 Le script peut être relancé sans risque, par exemple après une mise à jour de la purge. La clé API ne sert qu'à ce script : **ne la mets jamais dans l'app**. Tu peux la supprimer ensuite.
