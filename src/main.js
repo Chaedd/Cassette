@@ -95,7 +95,8 @@ handle('source:load', async (url, quality = '1080') => {
     const [peaks, src] = await Promise.all([media.peaks(file, { signal }), media.probe(file)]);
     const ext = path.extname(file).slice(1).toLowerCase();
 
-    if (current) fs.rmSync(current.dir, { recursive: true, force: true });
+    // L'ancienne source peut encore être ouverte par le lecteur : nettoyage sans bloquer (sinon à la fermeture)
+    if (current) fs.rm(current.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 500 }, () => {});
     current = { dir, file, info, src: { ...src, ext } };
     return { info, fileUrl: pathToFileURL(file).href, peaks, source: { ...src, ext } };
   } catch (err) {
@@ -282,8 +283,30 @@ function setupBinaries() {
   return ytdlp === userYtdlp;
 }
 
+// Une seule fenêtre Cassette : un second lancement ramène la fenêtre existante au premier plan
+// (deux instances partageraient le dossier temporaire et pourraient effacer les fichiers de l'autre).
+const isPrimary = app.requestSingleInstanceLock();
+if (!isPrimary) app.quit();
+app.on('second-instance', () => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
+// Nettoyage des fichiers temporaires d'une session précédente, sans jamais bloquer le démarrage
+// (un fichier peut rester verrouillé par l'antivirus ou un lecteur).
+function cleanWorkRoot() {
+  try {
+    fs.rmSync(workRoot, { recursive: true, force: true, maxRetries: 2 });
+  } catch {
+    /* sera retenté au prochain lancement */
+  }
+}
+
 app.whenReady().then(() => {
-  fs.rmSync(workRoot, { recursive: true, force: true });
+  if (!isPrimary) return;
+  cleanWorkRoot();
   const canUpdate = setupBinaries();
   setupUpdater();
   cloud.init((s) => win?.webContents.send('auth', s));
@@ -294,10 +317,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => app.quit());
 
 app.on('will-quit', () => {
+  if (!isPrimary) return; // ne pas toucher aux fichiers de la fenêtre déjà ouverte
   job?.abort();
-  try {
-    fs.rmSync(workRoot, { recursive: true, force: true });
-  } catch {
-    /* fichier encore verrouillé : sera nettoyé au prochain lancement */
-  }
+  cleanWorkRoot();
 });
